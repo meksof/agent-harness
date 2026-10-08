@@ -2,7 +2,7 @@ import json
 from ollama import chat
 from harness.tools import registry
 
-MODEL = "qwen2.5-coder:14b-instruct-q4_K_M"
+MODEL = "llama3.1:8b"
 
 SYSTEM_PROMPT = """
 You are a coding assistant running in a terminal, helping a developer with software engineering tasks.
@@ -59,7 +59,7 @@ def run():
             for tool_call in message.tool_calls:
                 
                 tool_name = tool_call.function.name
-                tool_args = json.loads(tool_call.function.arguments)
+                tool_args = tool_call.function.arguments
 
                 # Call the tool and get the result
                 tool_result = registry.dispatch(tool_name, tool_args)
@@ -67,7 +67,7 @@ def run():
                 # Append the tool's result to messages as an assistant message
                 messages.append({
                     "role": "tool",
-                    "tool_call_id": tool_call.id,
+                    "tool_call_id": tool_call.get("id"),
                     "content": tool_result
                 })
 
