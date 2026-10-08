@@ -3,7 +3,7 @@ from harness.tools import registry
 from harness.memory import load_agents_md
 
 # MODEL = "qwen2.5-coder-7b:latest"
-MODEL = "qwen2.5-coder:14b-instruct-q4_K_M"
+MODEL = "qwen3:8b"
 
 SYSTEM_PROMPT = """
 You are a coding assistant running in a terminal, helping a developer with software engineering tasks.
