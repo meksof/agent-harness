@@ -1,8 +1,9 @@
-import json
 from ollama import chat
 from harness.tools import registry
+from harness.memory import load_agents_md
 
-MODEL = "llama3.1:8b"
+# MODEL = "qwen2.5-coder-7b:latest"
+MODEL = "qwen2.5-coder:14b-instruct-q4_K_M"
 
 SYSTEM_PROMPT = """
 You are a coding assistant running in a terminal, helping a developer with software engineering tasks.
@@ -13,6 +14,14 @@ When returning code, use fenced code blocks and specify the language.
 
 You have access to five filesystem tools — read, write, list, mkdir, delete — operating on a workspace directory. Use them whenever a task involves reading, modifying, or organizing files. Paths are relative to
 the workspace root. Prefer reading and writing real files over describing them in conversation.
+You also have six git tools — git_status, git_diff, git_log, git_commit, git_checkout, git_branch — for versioning your work. The workspace is already initialized as a git repo. Use git to:
+- Commit frequently. Small, focused commits are easier to roll back.
+- Commit before doing anything risky (large rewrites, deleting files, restructuring). A commit before the risky step gives you a recovery point.
+- Write meaningful commit messages — describe what changed and why, in the present tense (e.g., "add user authentication module").
+- Branch experiments. When trying an alternative approach, create a branch first so the main line of work stays intact.
+
+When updating AGENTS.md, preserve the existing structure (the section headings). Add to the relevant section instead of replacing the whole file. If the section starts with a parenthetical hint like "(What is
+this project?)", replace the hint with real content as you fill it in.
 """
 
 def run():
@@ -20,8 +29,13 @@ def run():
     Run the agent conversation loop until the user decides to exit.
     """
 
+    agent_md = load_agents_md()
+
     # The conversation history.
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": agent_md}
+    ]
 
     print("Agent ready. Type 'quit' to exit.")
 
@@ -82,7 +96,7 @@ def run():
         # Either from no tool call, or after the tool call and the model's follow-up response.
 
         # 5. Extract the assistant's reply
-        assistant_message = response.message.content
+        assistant_message = response.message.content or "(no text response - used tools only)"
 
         # 6. Append assistant's reply to messages
         messages.append(response.message.model_dump(exclude_none=True))
