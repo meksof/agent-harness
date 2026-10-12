@@ -1,28 +1,13 @@
+from pathlib import Path
 from ollama import chat
+
 from harness.tools import registry
 from harness.memory import load_agents_md
 
 # MODEL = "qwen2.5-coder-7b:latest"
 MODEL = "qwen3:8b"
 
-SYSTEM_PROMPT = """
-You are a coding assistant running in a terminal, helping a developer with software engineering tasks.
-
-Be concise. Prefer short, direct answers over long ones. When the user asks for code, return the code with minimal explanation unless they ask for more.
-
-When returning code, use fenced code blocks and specify the language.
-
-You have access to five filesystem tools — read, write, list, mkdir, delete — operating on a workspace directory. Use them whenever a task involves reading, modifying, or organizing files. Paths are relative to
-the workspace root. Prefer reading and writing real files over describing them in conversation.
-You also have six git tools — git_status, git_diff, git_log, git_commit, git_checkout, git_branch — for versioning your work. The workspace is already initialized as a git repo. Use git to:
-- Commit frequently. Small, focused commits are easier to roll back.
-- Commit before doing anything risky (large rewrites, deleting files, restructuring). A commit before the risky step gives you a recovery point.
-- Write meaningful commit messages — describe what changed and why, in the present tense (e.g., "add user authentication module").
-- Branch experiments. When trying an alternative approach, create a branch first so the main line of work stays intact.
-
-When updating AGENTS.md, preserve the existing structure (the section headings). Add to the relevant section instead of replacing the whole file. If the section starts with a parenthetical hint like "(What is
-this project?)", replace the hint with real content as you fill it in.
-"""
+SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "system.txt").read_text()
 
 def run():
     """

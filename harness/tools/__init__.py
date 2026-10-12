@@ -6,3 +6,5 @@ from harness.tools.registry import registry
 from harness.tools import filesystem  # noqa: F401 — imported for side effects
 
 from harness.tools import git  # noqa: F401 — imported for side effects
+
+from harness.tools import web_search

@@ -16,5 +16,7 @@ env/
 .idea/
 .DS_Store
 
+.github
+
 # Others
 workspace/
