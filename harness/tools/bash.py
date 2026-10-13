@@ -5,13 +5,7 @@ import subprocess
 from harness.tools.filesystem import WORKSPACE
 from harness.tools.registry import tool
 
-from harness.config import ALLOW_LIST, DENY_LIST, _CHAIN_SEPARATORS
-
-
-# Per-command timeout. Longer than git's 10s because bash covers real
-# work (installs, network calls, running scripts) that legitimately
-# takes 30-60 seconds.
-BASH_TIMEOUT = 60
+from harness.config import ALLOW_LIST, DENY_LIST, _CHAIN_SEPARATORS, BASH_TIMEOUT
 
 def _first_token(segment: str) -> str:
     """Return the first whitespace-separated token of a command segment."""

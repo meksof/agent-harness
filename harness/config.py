@@ -1,3 +1,25 @@
+"""Runtime configuration for the harness.
+
+All values here are *configuration* — knobs someone using the harness
+would adjust without changing behavior code. Deep behavioral constants
+(e.g., BUDGET_HIT_MESSAGE, AGENTS_MD_TEMPLATE) stay in their behavior
+modules, because they're part of what the harness *is*, not values it
+happens to use.
+
+"""
+
+# -- Model configuration --
+# The chat completion model the harness calls. Any OpenAI-compatible
+# MODEL = "z-ai/glm-5.3" # 753B-parameter text MoE with DeepSeek-style sparse attention, native FP8 weights, reasoning and tool calling.
+# MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
+# MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
+MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
+
+# -- ReAct loop bounds --
+# Maximum number of tool-call rounds per user turn. When hit, the harness
+# forces the model to summarize what it did and hand control back to the
+# user. See Lesson 4.4 for the loop's design and behavior.
+STEP_BUDGET: int = 25
 
 # -- Web search -- 
 # Default number of search results to return per query. The model can
@@ -26,3 +48,9 @@ DENY_LIST: set[str] = {"rm", "dd", "sudo", "mkfs", "mv"}
 # token of every segment, so `pip install foo && rm -rf /` gets both
 # `pip` and `rm` checked, not just `pip`.
 _CHAIN_SEPARATORS = ("&&", "||", ";", "|")
+
+# -- Tool timeouts (seconds) --
+# Per-command execution timeouts. Longer for bash (covers real work like
+# installs) than for git (should always be fast on a local repo).
+BASH_TIMEOUT: int = 60
+GIT_TIMEOUT: int = 10

@@ -6,14 +6,9 @@ from dotenv import load_dotenv
 
 from harness.tools import registry
 from harness.memory import load_agents_md
+from harness.config import STEP_BUDGET, MODEL
 
-MODEL = "z-ai/glm-5.3" # 753B-parameter text MoE with DeepSeek-style sparse attention, native FP8 weights, reasoning and tool calling.
-MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
-MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
-# MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
 
-# Maximum number of tool-call rounds per user turn.
-STEP_BUDGET = 25
 
 # The synthetic system message injected when the step budget is exceeded.
 # It tells the model why it's being asked to stop and what shape its
