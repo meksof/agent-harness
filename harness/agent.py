@@ -7,8 +7,9 @@ from dotenv import load_dotenv
 from harness.tools import registry
 from harness.memory import load_agents_md
 
-MODEL = "z-ai/glm-5.3"
-# MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
+MODEL = "z-ai/glm-5.3" # 753B-parameter text MoE with DeepSeek-style sparse attention, native FP8 weights, reasoning and tool calling.
+MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
+MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
 # MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
 
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "system.txt").read_text()
@@ -94,25 +95,15 @@ def run():
                 max_tokens=1024
             )
 
-        # By here, `response` is the model final text response
-        # Either from no tool call, or after the tool call and the model's follow-up response.
+            message = response.choices[0].message
 
-        if not message.content:
-            raise RuntimeError(
-                "Loop terminated but message.content is empty. "
-                "This shouldn't happen — check the API response and the "
-                "termination logic."
-            )
+        # By here, `message` is the model's final text response for this turn —
+        # either from the first call (no tools needed) or the second (after dispatch).
+        assistant_text = message.content or "(no text response — used tools only)"
 
-
-        # 5. Extract the assistant's reply
-        assistant_text = message.content
-
-        # 6. Append assistant's reply to messages
         messages.append({"role": "assistant", "content": assistant_text})
 
-        # 7. Print the assistant's reply
-        print(f"Assistant > {assistant_text}")
+        print(f"\nagent > {assistant_text}\n")
 
 if __name__ == '__main__':
     run()
