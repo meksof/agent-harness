@@ -15,6 +15,8 @@ happens to use.
 # MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
 MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
 
+NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1"
+
 # -- ReAct loop bounds --
 # Maximum number of tool-call rounds per user turn. When hit, the harness
 # forces the model to summarize what it did and hand control back to the

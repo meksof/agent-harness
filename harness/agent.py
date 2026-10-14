@@ -5,7 +5,7 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from harness.tools import registry
-from harness.config import STEP_BUDGET, MODEL
+from harness.config import STEP_BUDGET, MODEL, NVIDIA_CHAT_URL
 from harness.memory import ( 
     load_agents_md,
     save_agents_md,
@@ -114,11 +114,11 @@ def run():
 
 
     client = OpenAI(
-        base_url = "https://integrate.api.nvidia.com/v1",
+        base_url = NVIDIA_CHAT_URL,
         api_key = api_key
     )
 
-    print(f"Using MODEL \"{MODEL}\". Type 'quit' to exit.")
+    print(f"Using [{MODEL}] model. Type 'quit' to exit.")
 
     while True:
         # 1. Get input from user
@@ -141,10 +141,10 @@ def run():
         step_count = 0
         while True:
             response = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=registry.get_schemas(),
-            )
+                    model=MODEL,
+                    messages=messages,
+                    tools=registry.get_schemas(),
+                )
             message = response.choices[0].message
 
             if not message.tool_calls:
