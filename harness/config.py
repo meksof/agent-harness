@@ -38,9 +38,11 @@ RAG_CORPUS_PATH: str = "knowledge"
 # because it's derived from the corpus and regenerable in seconds.
 RAG_INDEX_PATH: str = ".rag_index"
 
-# OpenAI's embedding model. text-embedding-3-small is cheap
-# (~$0.02 per 1M tokens) and good enough for most retrieval tasks.
-RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
+# NVIDIA NIM embeddings endpoint.
+NVIDIA_EMBED_URL = "https://integrate.api.nvidia.com/v1/embeddings"
+
+# Model identifier expected by the API.
+NVIDIA_EMBED_MODEL = "nvidia/nemotron-3-embed-1b"
 
 # Target chunk size in tokens (approximate). Balances retrieval precision
 # (smaller = more precise hits) against context per hit (larger = more

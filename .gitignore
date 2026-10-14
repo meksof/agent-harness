@@ -15,6 +15,7 @@ env/
 .vscode/
 .idea/
 .DS_Store
+.rag_index
 
 .github
 

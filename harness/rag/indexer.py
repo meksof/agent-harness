@@ -1,21 +1,19 @@
-"""Chunk documents from the knowledge corpus, embed them via OpenAI,
-and store vectors in a local ChromaDB collection.
+"""Chunk documents from the knowledge corpus, embed them via the NVIDIA
+NIM embeddings endpoint, and store vectors in a local ChromaDB collection.
 Run via: python -m harness.rag_index
 """
 
-import os
 from pathlib import Path
 
 import chromadb
-from openai import OpenAI
 
 from harness.config import (
     RAG_CORPUS_PATH,
     RAG_INDEX_PATH,
-    RAG_EMBEDDING_MODEL,
     RAG_CHUNK_SIZE,
     RAG_CHUNK_OVERLAP,
 )
+from harness.rag.helpers import embed_passages
 
 # ChromaDB collection name — a single named collection holds all
 # chunks from the corpus. Multiple collections would let us have
@@ -91,17 +89,14 @@ def _chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     return final_chunks
 
 
-def _embed_texts(client: OpenAI, texts: list[str]) -> list[list[float]]:
-    """Embed a batch of texts via the OpenAI embeddings API.
-    Batched in a single API call to reduce round-trips. The embeddings
-    API accepts up to 2048 inputs per call; we assume corpora fit in
-    one batch (adjust for larger corpora).
+def _embed_texts(texts: list[str]) -> list[list[float]]:
+    """Embed a batch of corpus chunks via the NVIDIA embeddings endpoint.
+
+    Delegates to :func:`harness.rag.helpers.embed_passages`, which sets
+    ``input_type="passage"`` — required by nemotron-3-embed-1b for
+    accurate retrieval when paired with query-mode embeddings.
     """
-    response = client.embeddings.create(
-        model=RAG_EMBEDDING_MODEL,
-        input=texts,
-    )
-    return [item.embedding for item in response.data]
+    return embed_passages(texts)
 
 
 def build_index() -> None:
@@ -121,12 +116,7 @@ def build_index() -> None:
             f"Create it or set RAG_CORPUS_PATH in config.py."
         )
 
-    # Step 2: validate the API key up front — no point starting a long
-    # indexing job just to fail on the first embed call.
-    if not os.environ.get("NVIDIA_API_KEY"):
-        raise RuntimeError("NVIDIA_API_KEY is not set in the environment.")
-
-    # Step 3: find the corpus files.
+    # Step 2: find the corpus files.
     files = _find_corpus_files(corpus_dir)
     if not files:
         raise FileNotFoundError(
@@ -134,8 +124,7 @@ def build_index() -> None:
         )
     print(f"Found {len(files)} files under {corpus_dir}")
 
-    # Step 4: chunk each file. Track chunks alongside their source path
-    # so retrieval results can cite where each chunk came from.
+    # Step 3: chunk each file.
     all_chunks: list[str] = []
     all_metadata: list[dict] = []
     for file_path in files:
@@ -149,12 +138,12 @@ def build_index() -> None:
             })
     print(f"Chunked into {len(all_chunks)} chunks")
 
-    # Step 5: embed all chunks in one API call.
-    print(f"Embedding via {RAG_EMBEDDING_MODEL}...")
-    client = OpenAI()
-    embeddings = _embed_texts(client, all_chunks)
+    # Step 4: embed all chunks via the NVIDIA embeddings endpoint.
+    print("Embedding via NVIDIA nemotron-3-embed-1b (passage mode)...")
 
-    # Step 6: reset the ChromaDB collection and write chunks + embeddings.
+    embeddings = _embed_texts(all_chunks)
+
+    # Step 5: reset the ChromaDB collection and write chunks + embeddings.
     # Reset (rather than upsert) guarantees a clean rebuild.
     chroma_client = chromadb.PersistentClient(path=str(index_dir))
     try:
