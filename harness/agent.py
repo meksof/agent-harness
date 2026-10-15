@@ -120,6 +120,8 @@ def run():
 
     print(f"Using [{MODEL}] model. Type 'quit' to exit.")
 
+    session_tokens = 0
+
     while True:
         # 1. Get input from user
         user_input = input("You > ").strip()
@@ -139,12 +141,15 @@ def run():
 
         # Full ReAct dispatch loop — replaces the single-round dispatch
         step_count = 0
+        turn_tokens = 0
         while True:
             response = client.chat.completions.create(
                     model=MODEL,
                     messages=messages,
                     tools=registry.get_schemas(),
                 )
+            if response.usage:
+                turn_tokens += response.usage.total_tokens
             message = response.choices[0].message
 
             if not message.tool_calls:
@@ -158,6 +163,8 @@ def run():
                     tools=registry.get_schemas(),
                     tool_choice="none",
                 )
+                if response.usage:
+                    turn_tokens += response.usage.total_tokens
                 message = response.choices[0].message
                 break
 
@@ -191,7 +198,9 @@ def run():
 
         messages.append({"role": "assistant", "content": assistant_text})
 
+        session_tokens += turn_tokens
         print(f"\nagent > {assistant_text}\n")
+        print(f"[turn: {turn_tokens} | session: {session_tokens}]")
 
 if __name__ == '__main__':
     run()
