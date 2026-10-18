@@ -17,27 +17,17 @@ import requests
 from harness.config import NVIDIA_EMBED_MODEL, NVIDIA_EMBED_URL
 
 
-def _embed(texts: list[str], input_type: str) -> list[list[float]]:
-    """POST a batch of texts to the NVIDIA embeddings endpoint.
 
-    Args:
-        texts:      Non-empty list of strings to embed.
-        input_type: ``"passage"`` (indexing) or ``"query"`` (retrieval).
+# Maximum number of texts the NVIDIA embeddings endpoint accepts per request.
+_NVIDIA_EMBED_BATCH_SIZE = 256
 
-    Returns:
-        A list of embedding vectors, one per input string, in the same order.
 
-    Raises:
-        RuntimeError: if ``NVIDIA_EMBED_API_KEY`` is unset, the request
-            fails, or the response shape is unexpected.
+def _embed_batch(texts: list[str], input_type: str, api_key: str) -> list[list[float]]:
+    """POST a single batch (≤ _NVIDIA_EMBED_BATCH_SIZE) to the endpoint.
+
+    Internal helper called by :func:`_embed`. Callers are responsible for
+    ensuring ``len(texts) <= _NVIDIA_EMBED_BATCH_SIZE``.
     """
-    api_key = os.environ.get("NVIDIA_EMBED_API_KEY")
-    if not api_key:
-        raise RuntimeError(
-            "NVIDIA_EMBED_API_KEY is not set in the environment. "
-            "Export it before running the indexer or recall tool."
-        )
-
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -71,6 +61,38 @@ def _embed(texts: list[str], input_type: str) -> list[list[float]]:
             f"Unexpected response shape from NVIDIA embeddings API: {exc}. "
             f"Raw response: {data}"
         ) from exc
+
+
+def _embed(texts: list[str], input_type: str) -> list[list[float]]:
+    """POST a list of texts to the NVIDIA embeddings endpoint.
+
+    Transparently splits ``texts`` into batches of at most
+    ``_NVIDIA_EMBED_BATCH_SIZE`` to respect the API's per-request limit,
+    then concatenates results in the original order.
+
+    Args:
+        texts:      Non-empty list of strings to embed.
+        input_type: ``"passage"`` (indexing) or ``"query"`` (retrieval).
+
+    Returns:
+        A list of embedding vectors, one per input string, in the same order.
+
+    Raises:
+        RuntimeError: if ``NVIDIA_EMBED_API_KEY`` is unset, the request
+            fails, or the response shape is unexpected.
+    """
+    api_key = os.environ.get("NVIDIA_EMBED_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "NVIDIA_EMBED_API_KEY is not set in the environment. "
+            "Export it before running the indexer or recall tool."
+        )
+
+    embeddings: list[list[float]] = []
+    for i in range(0, len(texts), _NVIDIA_EMBED_BATCH_SIZE):
+        batch = texts[i : i + _NVIDIA_EMBED_BATCH_SIZE]
+        embeddings.extend(_embed_batch(batch, input_type, api_key))
+    return embeddings
 
 
 def embed_passages(texts: list[str]) -> list[list[float]]:
