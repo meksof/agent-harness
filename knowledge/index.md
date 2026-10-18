@@ -2,6 +2,16 @@
 
 ## Contents
 
+## Introduction
+
+[Read introduction](introduction.md)
+
+### What makes an AI system an Agent?
+
+Defines an AI agent as a system that perceives its environment and acts toward goals, then explores how agentic systems progress beyond language models.
+
+[Read section](what-makes-an-ai-system-an-agent.md)
+
 ## Part One
 
 ### Chapter 1: Prompt Chaining
