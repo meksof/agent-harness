@@ -5,8 +5,8 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from harness.tools import registry
-from harness.config import STEP_BUDGET, MODEL, NVIDIA_CHAT_URL
-from harness.memory import ( 
+from harness.config import STEP_BUDGET, MODEL, LLM_PROVIDER_URL
+from harness.memory import (
     load_agents_md,
     save_agents_md,
     validate_agents_md_structure,
@@ -114,7 +114,7 @@ def run():
 
 
     client = OpenAI(
-        base_url = NVIDIA_CHAT_URL,
+        base_url = LLM_PROVIDER_URL,
         api_key = api_key
     )
 

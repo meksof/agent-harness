@@ -33,13 +33,11 @@ Prefer specific queries over keyword-stuffed ones. "What version is the
 current Node.js LTS" gives better results than "node lts version current".
 
 You also have a `recall(query, max_results)` tool that searches the
-project's knowledge corpus — internal documentation, past decisions,
-incident writeups, runbooks. This is semantic search: it finds chunks
-whose meaning is close to your query, not just literal keyword matches.
+agentic design patterns book's knowledge corpus — 
 
 Use recall when:
-- The user asks about internal or project-specific content
-  (e.g., "what's our on-call policy?", "why did we choose Kafka?")
+- The user asks about agentic systems design
+  (e.g., "What is the best practices designing rag systems?", "Explain the mechanism of routing")
 - You need context from a large corpus that wouldn't fit in AGENTS.md
 - The question is semantic rather than a specific file lookup
 
@@ -49,8 +47,8 @@ Do NOT use recall for:
 - Current-events lookups — use web_search instead
 - Direct file reads — if you know the exact file, use read()
 
-Prefer specific queries. "What's our escalation policy for P0 incidents"
-gives better retrieval than "escalation stuff".
+Prefer specific queries. "What are Agentic Systems?"
+gives better retrieval than "Agentic stuff".
 
 Recall results include the source file path — cite it when you summarize
 so the user can verify the information themselves.
