@@ -5,13 +5,22 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from harness.tools import registry
-from harness.config import STEP_BUDGET, MODEL, LLM_PROVIDER_URL
+from harness.config import STEP_BUDGET, MODEL, LLM_PROVIDER_URL, COMPACTION_KEEP_RECENT, COMPACTION_THRESHOLD
 from harness.memory import (
     load_agents_md,
     save_agents_md,
     validate_agents_md_structure,
 )
+from harness.context import Compactor
 
+load_dotenv()
+api_key = os.getenv("NVIDIA_API_KEY")
+
+
+client = OpenAI(
+    base_url = LLM_PROVIDER_URL,
+    api_key = api_key
+)
 
 # The synthetic system message injected when the step budget is exceeded.
 # It tells the model why it's being asked to stop and what shape its
@@ -94,12 +103,33 @@ def _consolidate_memory(messages: list, client) -> None:
         print(f"Memory consolidation failed: {e}. Keeping current AGENTS.md.")
 
 
+def _run_compaction(compactor: Compactor, messages: list[dict]) -> None:
+       before = compactor.get_last_token_count()
+       new_messages = compactor.compact(messages)
+
+       if new_messages is None:
+           # No-op: not enough conversation to compact.
+           print(
+               "[Compaction skipped: not enough older history to summarize "
+               f"(need more than {COMPACTION_KEEP_RECENT} user turns).]"
+           )
+           return
+
+       messages.clear()
+       messages.extend(new_messages)
+
+       approximate_after = compactor.approximate_char_count(messages)
+       print(
+           f"[Context compacted at {before:,} tokens → ~{approximate_after:,} tokens. "
+           f"Full history: .harness/context_log.jsonl]"
+       )
 
 
 def run():
     """
     Run the agent conversation loop until the user decides to exit.
     """
+    compactor = Compactor(client)
 
     agent_md = load_agents_md()
 
@@ -109,20 +139,27 @@ def run():
         {"role": "system", "content": agent_md}
     ]
 
-    load_dotenv()
-    api_key = os.getenv("NVIDIA_API_KEY")
 
-
-    client = OpenAI(
-        base_url = LLM_PROVIDER_URL,
-        api_key = api_key
-    )
-
-    print(f"Using [{MODEL}] model. Type 'quit' to exit.")
-
-    session_tokens = 0
+    print(f"Using [{MODEL}] model. Type 'quit' to exit. Type /compact to force compaction.\n")
 
     while True:
+
+        # Compaction check runs BEFORE reading user input. If the
+        # previous turn crossed the threshold, compact now so the
+        # next turn starts against a lean context.
+        if compactor.should_compact():
+            _run_compaction(compactor, messages)
+
+
+        # Display current context size before the prompt so students 
+        # can see themselves approaching the compaction threshold.
+        # Suppressed on the first turn (no model call has happened
+        # yet, so the count is zero and meaningless).
+        current_tokens = compactor.get_last_token_count()
+        if current_tokens > 0:
+            print(f"[Context: {current_tokens:,} / {COMPACTION_THRESHOLD:,} tokens]")
+
+        
         # 1. Get input from user
         user_input = input("You > ").strip()
 
@@ -136,20 +173,30 @@ def run():
         if not user_input:
             continue
 
+
+        if user_input == "/compact":                              
+            # Manual compaction — same code path as automatic, but
+            # doesn't wait for the threshold. Useful for demonstrations
+            # and for the user to trigger cleanup when they know the
+            # context is heavy.
+            _run_compaction(compactor, messages)
+            continue
+
         # 3. Append user input to messages
         messages.append({"role": "user", "content": user_input})
 
         # Full ReAct dispatch loop — replaces the single-round dispatch
         step_count = 0
-        turn_tokens = 0
         while True:
             response = client.chat.completions.create(
-                    model=MODEL,
-                    messages=messages,
-                    tools=registry.get_schemas(),
-                )
+                model=MODEL,
+                messages=messages,
+                tools=registry.get_schemas(),
+            )
+
             if response.usage:
-                turn_tokens += response.usage.total_tokens
+                compactor.record_token_usage(response.usage.prompt_tokens)
+            
             message = response.choices[0].message
 
             if not message.tool_calls:
@@ -163,8 +210,10 @@ def run():
                     tools=registry.get_schemas(),
                     tool_choice="none",
                 )
+
                 if response.usage:
-                    turn_tokens += response.usage.total_tokens
+                    compactor.record_token_usage(response.usage.prompt_tokens)
+
                 message = response.choices[0].message
                 break
 
@@ -198,9 +247,7 @@ def run():
 
         messages.append({"role": "assistant", "content": assistant_text})
 
-        session_tokens += turn_tokens
         print(f"\nagent > {assistant_text}\n")
-        print(f"[turn: {turn_tokens} | session: {session_tokens}]")
 
 if __name__ == '__main__':
     run()

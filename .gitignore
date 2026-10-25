@@ -16,6 +16,7 @@ env/
 .idea/
 .DS_Store
 .rag_index
+.harness
 
 .github
 
