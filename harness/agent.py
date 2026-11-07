@@ -5,13 +5,19 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from harness.tools import registry
-from harness.config import STEP_BUDGET, MODEL, LLM_PROVIDER_URL, COMPACTION_KEEP_RECENT, COMPACTION_THRESHOLD
+from harness.config import STEP_BUDGET, MODEL, LLM_PROVIDER_URL, COMPACTION_KEEP_RECENT, COMPACTION_THRESHOLD, PLAN_REMINDER_INTERVAL
 from harness.memory import (
     load_agents_md,
     save_agents_md,
     validate_agents_md_structure,
 )
 from harness.context import Compactor
+
+from harness.planning import (
+    load_plan_for_injection,
+    has_open_items,
+    build_reminder_message,
+)
 
 load_dotenv()
 api_key = os.getenv("NVIDIA_API_KEY")
@@ -139,6 +145,24 @@ def run():
         {"role": "system", "content": agent_md}
     ]
 
+    # Session-start plan injection — same shape as AGENTS.md loading above.
+    # If workspace/plan.md exists, inject its contents as a system message
+    # so the agent sees the current plan on turn 1 without asking.
+    plan_content = load_plan_for_injection()
+    if plan_content is not None:
+        messages.append({
+            "role": "system",
+            "content": f"## Current plan (from workspace/plan.md)\n\n{plan_content}",
+        })
+
+        print(f"[Loaded plan.md into context: {len(plan_content):,} chars]")
+
+    # Track turns since the last planning reminder was fired. 
+    # Per-session state — must persist across all turns of the outer loop,
+    # not reset each iteration. Increments on each user turn; resets to 0
+    # when a reminder fires.
+
+    turns_since_reminder = 0
 
     print(f"Using [{MODEL}] model. Type 'quit' to exit. Type /compact to force compaction.\n")
 
@@ -184,6 +208,16 @@ def run():
 
         # 3. Append user input to messages
         messages.append({"role": "user", "content": user_input})
+
+        # Fire the planning reminder if the interval has elapsed AND
+        # plan.md has open items. Prepended as a system message so it
+        # arrives ahead of the ReAct loop's first model call this turn.
+        turns_since_reminder += 1
+        if turns_since_reminder >= PLAN_REMINDER_INTERVAL and has_open_items():
+            messages.append({"role": "system", "content": build_reminder_message()})
+
+            print(f"[Planning reminder injected — {turns_since_reminder} turns since last]")
+            turns_since_reminder = 0
 
         # Full ReAct dispatch loop — replaces the single-round dispatch
         step_count = 0
