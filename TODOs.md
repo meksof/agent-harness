@@ -2,7 +2,7 @@
 
 ## features
 
-- [ ] Ralph loop - Intercepting early stops and forcing continuation
+- [x] Ralph loop - Intercepting early stops and forcing continuation
 - [ ] Subagent Spawning - Delegating subtasks with isolated context
 - [ ] Observability
 
