@@ -1,9 +1,8 @@
-import os
 import json
 from pathlib import Path
-from openai import OpenAI
-from dotenv import load_dotenv
 
+from harness.client import create_client
+from harness.retry import api_call_with_retry
 from harness.tools import registry
 from harness.config import (                                              
     MODEL,
@@ -12,8 +11,7 @@ from harness.config import (
     COMPACTION_KEEP_RECENT,
     PLAN_REMINDER_INTERVAL,
     RALPH_MAX_CONTINUATIONS,
-    RALPH_CONTINUATION_PROMPT,
-    LLM_PROVIDER_URL
+    RALPH_CONTINUATION_PROMPT
 )
 from harness.memory import (
     load_agents_md,
@@ -37,14 +35,9 @@ from harness.ralph import (
     build_no_goal_refusal,
 )
 
-load_dotenv()
-api_key = os.getenv("NVIDIA_API_KEY")
 
 # One client, reused for every call
-client = OpenAI(
-    base_url = LLM_PROVIDER_URL,
-    api_key = api_key
-)
+client = create_client()
 
 # The synthetic system message injected when the step budget is exceeded.
 # It tells the model why it's being asked to stop and what shape its
@@ -95,7 +88,8 @@ def _consolidate_memory(messages: list, client) -> None:
 
         # Step 3: one model call, no tools. tool_choice="none" forces text
         # output — we want the file content, not tool invocations.
-        response = client.chat.completions.create(
+        response = api_call_with_retry(
+            client.chat.completions.create,
             model=MODEL,
             messages=consolidation_messages,
         )
@@ -191,7 +185,8 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
     """
     step_count = 0
     while True:
-        response = client.chat.completions.create(
+        response = api_call_with_retry(
+            client.chat.completions.create,
             model=MODEL,
             messages=messages,
             tools=registry.get_schemas(),
@@ -208,7 +203,8 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         # Step budget hit: force a summary and return the summary message.
         if step_count >= STEP_BUDGET:
             messages.append({"role": "system", "content": BUDGET_HIT_MESSAGE})
-            summary_response = client.chat.completions.create(
+            summary_response = api_call_with_retry(
+                client.chat.completions.create,
                 model=MODEL,
                 messages=messages,
                 tools=registry.get_schemas(),
@@ -308,6 +304,7 @@ def run():
         f"Using [{MODEL}] model."
         "Type /compact to force compaction. "
         "Type /ralph [instruction] to hand execution to the Ralph loop.\n"
+        "Type 'quit', 'exit', or 'q' to leave the session."
     )
 
     while True:
@@ -326,7 +323,7 @@ def run():
         user_input = input("you > ").strip()
 
         # 2. Allow the user to leave cleanly
-        if user_input in {"quit", "exit"}:
+        if user_input in {"quit", "exit", "q"}:
             _consolidate_memory(messages, client)
             print("Goodbye.")
             break

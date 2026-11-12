@@ -12,11 +12,12 @@ happens to use.
 # The chat completion model the harness calls. Any OpenAI-compatible
 # MODEL = "z-ai/glm-5.3" # 753B-parameter text MoE with DeepSeek-style sparse attention, native FP8 weights, reasoning and tool calling.
 # MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
-# MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
-MODEL = "minimaxai/minimax-m3.1-flash" # MiniMax-M3.1-Flash is a native multimodal mixture-of-experts model for coding, agentic workflows, computer use, and cybersecurity.
+MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
+# MODEL = "minimaxai/minimax-m3.1-flash" # MiniMax-M3.1-Flash is a native multimodal mixture-of-experts model for coding, agentic workflows, computer use, and cybersecurity.
 # MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
-# MODEL = "google/gemma-4-31b-it" # Dense 31B model delivering frontier reasoning for coding, agentic workflows, and fine-tuning.
-
+# MODEL = "google/gemma-4-31b-it" # Dense 31B model delivering frontier reasoning for coding, agentic workflows, and fine-tuning. 262K of context window.
+# MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b" # Nemotron 3.5 Super early-access reasoning model for agentic, coding, tool-calling, and multimodal workloads
+# MODEL = "nvidia/nemotron-3.5-bolt-e4b" # Compact text model for reasoning, tool calling, and agentic chat.
 # LLM Provider URL
 LLM_PROVIDER_URL = "https://integrate.api.nvidia.com/v1"
 
@@ -199,3 +200,37 @@ Has the goal been met? Answer with exactly one of:
 - "NOT_DONE: <one-sentence reason>" if meaningful work remains
 Be strict — if the agent's work is partial, incomplete, unverified, or if
 there are open plan items that haven't been addressed, answer NOT_DONE."""
+
+# -- Subagent spawning --    
+# Step budget for subagents. Deliberately smaller than the parent's
+# STEP_BUDGET (25) — subagents doing one focused task shouldn't need
+# many rounds. If a subagent hits this cap, its task was likely too
+# large and should have been broken into smaller subtasks by the
+# parent's decomposition.
+SUBAGENT_STEP_BUDGET: int = 15
+
+# Default set of tool names exposed to subagents. Excludes:
+#   - spawn_subagent (no recursive spawning)
+#   - update_plan (parent owns the plan)
+#   - remember (parent owns memory)
+#
+# Individual spawn_subagent() calls can override this via the `tools`
+# parameter for tasks that need a narrower set.
+SUBAGENT_DEFAULT_TOOLS: list[str] = [
+    "read", "write", "list", "mkdir", "delete",
+    "git_status", "git_diff", "git_add", "git_commit", "git_log", "git_checkout",
+    "bash",
+    "web_search",
+    "recall",
+]
+
+# Directory where per-subagent execution logs are written. Each
+# subagent gets its own JSONL file containing the full messages
+# list — for post-hoc inspection when a subagent's summary needs
+# to be debugged.
+SUBAGENT_LOG_DIR: Path = Path(".harness/subagents").resolve()
+
+# TODO: Call a different model for subagents than the parent. 
+# Currently, subagents inherit the parent's MODEL,
+# but we may want to use a local model for subagents.
+SUBAGENT_MODEL: str = ""

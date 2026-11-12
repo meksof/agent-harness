@@ -18,6 +18,7 @@ from harness.config import (
     RALPH_EVAL_PROMPT,
 )
 from harness.planning import has_open_items, load_plan_for_injection
+from harness.retry import api_call_with_retry
 
 
 def _summarize_recent(messages: list, max_chars: int = 2000) -> str:
@@ -58,7 +59,8 @@ def _semantic_check(client, goal: str, messages: list) -> tuple[bool, str]:
         recent_summary=recent_summary,
     )
 
-    response = client.chat.completions.create(
+    response = api_call_with_retry(
+        client.chat.completions.create,
         model=RALPH_EVAL_MODEL,
         messages=[{"role": "user", "content": prompt}],
     )

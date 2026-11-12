@@ -11,6 +11,7 @@ from harness.config import (
     COMPACTION_THRESHOLD,
     COMPACTION_KEEP_RECENT,
 )
+from harness.retry import api_call_with_retry
 
 
 # Path to the on-disk offload — appended to on every compaction event.
@@ -262,7 +263,8 @@ class Compactor:
 
         # Step 4: call the model for the summary. No tools passed — this
         # is a text-only call, same pattern as consolidation in 6.2.
-        response = self._client.chat.completions.create(
+        response = api_call_with_retry(
+            self._client.chat.completions.create,
             model=MODEL,
             messages=summarization_messages,
         )
