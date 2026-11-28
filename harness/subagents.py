@@ -26,9 +26,9 @@ from harness.retry import api_call_with_retry
 # env for us. Idempotent: safe to call even if agent.py already loaded it.
 load_dotenv()
 
-from harness.client import create_client
 from harness.config import (
-    MODEL,
+    SUBAGENT_MODEL,
+    OLLAMA_BASE_URL,
     SUBAGENT_STEP_BUDGET,
     SUBAGENT_DEFAULT_TOOLS,
     SUBAGENT_LOG_DIR,
@@ -111,14 +111,16 @@ def _run_subagent_react_loop(
     - Uses SUBAGENT_STEP_BUDGET (smaller cap)
     - Only dispatches tools in tool_names (subagent's restricted set)
     - Returns the assistant's final text directly, not the message object
+    - Uses SUBAGENT_MODEL (local ollama instruct model)
     """
     step_count = 0
     while True:
         response = api_call_with_retry(
             client.chat.completions.create,
-            model=MODEL,
+            model=SUBAGENT_MODEL,
             messages=messages,
             tools=tool_schemas,
+            think=False
         )
         message = response.choices[0].message
 
@@ -141,10 +143,11 @@ def _run_subagent_react_loop(
             })
             summary_response = api_call_with_retry(
                 client.chat.completions.create,
-                model=MODEL,
+                model=SUBAGENT_MODEL,
                 messages=messages,
                 tools=tool_schemas,
                 tool_choice="none",
+                think=False
             )
             summary = summary_response.choices[0].message.content or ""
             # Append the summary so the log contains the complete trajectory.
@@ -180,10 +183,11 @@ def _run_subagent_react_loop(
         step_count += 1
 
 
-# Client is instantiated fresh per spawn_subagent call. Sharing the
-# parent's client would work too, but instantiation is cheap and this
-# keeps the subagent's execution self-contained.
-_client = create_client()
+# Client for subagents — points at the local ollama OpenAI-compatible
+# endpoint. Instantiated once at module load, reused across all
+# spawn_subagent calls. The parent agent keeps its own nvidia client
+# in agent.py; this one is entirely separate.
+_client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
 
 
 @tool

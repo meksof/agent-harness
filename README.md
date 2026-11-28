@@ -1,6 +1,6 @@
 # Agent Harness
 
-A from-scratch implementation of a ReAct-style LLM agent that runs in the terminal. The agent can read and write files, execute shell commands, run git operations, search the web, query an internal knowledge base, and remember context across sessions.
+A from-scratch implementation of a ReAct-style coding agent that runs in the terminal. The agent can read and write files, execute shell commands, run git operations, search the web, query an internal knowledge base, and remember context across sessions.
 
 ## What it does
 

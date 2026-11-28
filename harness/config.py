@@ -230,7 +230,11 @@ SUBAGENT_DEFAULT_TOOLS: list[str] = [
 # to be debugged.
 SUBAGENT_LOG_DIR: Path = Path(".harness/subagents").resolve()
 
-# TODO: Call a different model for subagents than the parent. 
-# Currently, subagents inherit the parent's MODEL,
-# but we may want to use a local model for subagents.
-SUBAGENT_MODEL: str = ""
+# Model used for subagents. Uses a local ollama instruct model so that
+# subagent calls are free, fast, and isolated from the parent's nvidia
+# LLM budget. Must be served by a running `ollama serve` instance at
+# OLLAMA_BASE_URL below.
+SUBAGENT_MODEL: str = "qwen3.5-0.8b:latest"
+
+# Base URL for the local ollama OpenAI-compatible endpoint.
+OLLAMA_BASE_URL: str = "http://localhost:11434/v1"
