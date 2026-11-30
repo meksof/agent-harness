@@ -107,7 +107,7 @@ def _run_subagent_react_loop(
 ) -> str:
     """Run the ReAct loop for a subagent. Returns the final summary text.
 
-    Similar to the parent's _run_react_loop from 8.3, but:
+    Similar to the parent's _run_react_loop, but:
     - Uses SUBAGENT_STEP_BUDGET (smaller cap)
     - Only dispatches tools in tool_names (subagent's restricted set)
     - Returns the assistant's final text directly, not the message object

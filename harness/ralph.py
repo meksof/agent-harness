@@ -3,8 +3,11 @@ goal is met, force continuation in a fresh context if work remains.
 
 Two-stage evaluation:
 1. Cheap check — does plan.md have open items? If yes, work remains.
-2. Expensive check — semantic evaluation via model call. Catches the
-   "plan looks done but the goal isn't" case.
+2. Expensive check — semantic evaluation via TypeSafe System One noul.
+   Catches the "plan looks done but the goal isn't" case. Ambiguous
+   probabilities (in [0.30, 0.70]) are logged to
+   ./harness/ambiguous_ralph_decisions.log and defaulted to NOT_DONE for
+   human evaluation.
 
 When Ralph decides to force continuation, it doesn't just inject a
 message — it clears the context entirely, re-runs session-start
@@ -13,12 +16,21 @@ bootstrap (which loads plan.md and AGENTS.md), and injects a synthetic
 context does not.
 """
 
+import csv
+import os
+from datetime import datetime, timezone
+
+import requests
+
 from harness.config import (
-    RALPH_EVAL_MODEL,
-    RALPH_EVAL_PROMPT,
+    TYPE_SAFE_API_KEY,
+    TYPE_SAFE_MODEL,
+    TYPE_SAFE_BASE_URL,
+    TYPE_SAFE_AMBIGUOUS_LO,
+    TYPE_SAFE_AMBIGUOUS_HI,
+    TYPE_SAFE_AMBIGUOUS_LOG_PATH,
 )
 from harness.planning import has_open_items, load_plan_for_injection
-from harness.retry import api_call_with_retry
 
 
 def _summarize_recent(messages: list, max_chars: int = 2000) -> str:
@@ -45,41 +57,96 @@ def _summarize_recent(messages: list, max_chars: int = 2000) -> str:
     return combined or "(no recent assistant messages)"
 
 
-def _semantic_check(client, goal: str, messages: list) -> tuple[bool, str]:
-    """Ask the model whether the goal has been met.
+def _typesafe_semantic_check(goal: str, messages: list) -> tuple[bool, str]:
+    """Ask TypeSafe System One whether the goal has been met.
 
-    Returns (is_done, reason). Reason is for logging/debugging.
+    Uses a noul (yes/no probability) question. Returns (is_done, reason).
+    Ambiguous probabilities in [TYPE_SAFE_AMBIGUOUS_LO, TYPE_SAFE_AMBIGUOUS_HI]
+    are logged to TYPE_SAFE_AMBIGUOUS_LOG_PATH and defaulted to NOT_DONE.
     """
+    if not TYPE_SAFE_API_KEY:
+        raise RuntimeError(
+            "TYPE_SAFE_API_KEY is not set. Configure it in .env to use Ralph."
+        )
+
     plan = load_plan_for_injection() or "(no plan)"
     recent_summary = _summarize_recent(messages)
 
-    prompt = RALPH_EVAL_PROMPT.format(
-        goal=goal,
-        plan=plan,
-        recent_summary=recent_summary,
+    state = {
+        "goal": goal,
+        "plan": plan,
+        "recent_assistant_messages": recent_summary,
+    }
+
+    payload = {
+        "model": TYPE_SAFE_MODEL,
+        "state": state,
+        "questions": {
+            "goal_met": {
+                "type": "noul",
+                "instructions": (
+                    "Has the agent fully completed the user's stated goal? "
+                    "Answer yes only if the goal is completely satisfied with "
+                    "no meaningful work remaining. Answer no if the work is "
+                    "partial, incomplete, unverified, or if open plan items remain."
+                ),
+            }
+        },
+    }
+
+    resp = requests.post(
+        f"{TYPE_SAFE_BASE_URL}/v1/systemone",
+        headers={
+            "Authorization": f"Bearer {TYPE_SAFE_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        json=payload,
+        timeout=60,
     )
+    resp.raise_for_status()
+    data = resp.json()
 
-    response = api_call_with_retry(
-        client.chat.completions.create,
-        model=RALPH_EVAL_MODEL,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    noul = data["answers"]["goal_met"]["noul"]
 
-    answer = (response.choices[0].message.content or "").strip()
+    if noul > TYPE_SAFE_AMBIGUOUS_HI:
+        return True, f"typesafe noul={noul:.2f}: goal met"
+    if noul < TYPE_SAFE_AMBIGUOUS_LO:
+        return False, f"typesafe noul={noul:.2f}: goal not met"
 
-    if answer.startswith("DONE:"):
-        return True, answer[len("DONE:"):].strip()
-    if answer.startswith("NOT_DONE:"):
-        return False, answer[len("NOT_DONE:"):].strip()
-
-    # Unexpected format — treat as done to avoid looping on parse failures.
-    # Log the anomaly so it can be diagnosed.
-    print(f"[Ralph] Unexpected eval response format: {answer[:200]!r}. Treating as DONE.")
-    return True, "eval response malformed"
+    # Ambiguous band — log for human evaluation, default to NOT_DONE.
+    _log_ambiguous_decision(goal, noul, recent_summary, plan)
+    return False, f"typesafe ambiguous noul={noul:.2f}: defaulted to NOT_DONE"
 
 
-def is_goal_met(client, goal: str, messages: list) -> tuple[bool, str]:
-    """Two-stage evaluation: plan-check first, semantic check second.
+def _log_ambiguous_decision(
+    goal: str, noul: float, recent_summary: str, plan: str
+) -> None:
+    """Append an ambiguous decision to the CSV log for human evaluation."""
+    log_path = TYPE_SAFE_AMBIGUOUS_LOG_PATH
+    log_dir = os.path.dirname(log_path)
+    if log_dir:
+        os.makedirs(log_dir, exist_ok=True)
+
+    entry = [
+        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "NOT_DONE",
+        f"{noul:.4f}",
+        goal,
+        plan,
+        recent_summary,
+    ]
+    write_header = not os.path.exists(log_path) or os.path.getsize(log_path) == 0
+    with open(log_path, "a", newline="") as f:
+        writer = csv.writer(f)
+        if write_header:
+            writer.writerow(
+                ["ts", "decision", "noul", "goal", "plan", "last_3_assistant_messages"]
+            )
+        writer.writerow(entry)
+
+
+def is_goal_met(goal: str, messages: list) -> tuple[bool, str]:
+    """Two-stage evaluation: plan-check first, TypeSafe semantic check second.
 
     Returns (is_done, reason). Reason is for logging/debugging.
     """
@@ -88,8 +155,9 @@ def is_goal_met(client, goal: str, messages: list) -> tuple[bool, str]:
     if has_open_items():
         return False, "plan.md has open items"
 
-    # Stage 2: expensive check. Plan claims completion; verify semantically.
-    return _semantic_check(client, goal, messages)
+    # Stage 2: expensive check. Plan claims completion; verify semantically
+    # via TypeSafe System One. No fallback — errors propagate.
+    return _typesafe_semantic_check(goal, messages)
 
 
 def should_fire(goal: str | None) -> bool:

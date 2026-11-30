@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 """Runtime configuration for the harness.
@@ -12,11 +13,11 @@ happens to use.
 # The chat completion model the harness calls. Any OpenAI-compatible
 # MODEL = "z-ai/glm-5.3" # 753B-parameter text MoE with DeepSeek-style sparse attention, native FP8 weights, reasoning and tool calling.
 # MODEL = "qwen/qwen2.5-coder-32b-instruct" # used for coding
-MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
+# MODEL = "poolside/laguna-xs-2.1" # Efficient 33B MoE for local, long-horizon agentic coding and terminal tasks
 # MODEL = "minimaxai/minimax-m3.1-flash" # MiniMax-M3.1-Flash is a native multimodal mixture-of-experts model for coding, agentic workflows, computer use, and cybersecurity.
 # MODEL = "openai/gpt-oss-20b" # Smaller Mixture of Experts (MoE) text-only LLM for efficient AI reasoning and math
 # MODEL = "google/gemma-4-31b-it" # Dense 31B model delivering frontier reasoning for coding, agentic workflows, and fine-tuning. 262K of context window.
-# MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b" # Nemotron 3.5 Super early-access reasoning model for agentic, coding, tool-calling, and multimodal workloads
+MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b" # Nemotron 3.5 Super early-access reasoning model for agentic, coding, tool-calling, and multimodal workloads
 # MODEL = "nvidia/nemotron-3.5-bolt-e4b" # Compact text model for reasoning, tool calling, and agentic chat.
 # LLM Provider URL
 LLM_PROVIDER_URL = "https://integrate.api.nvidia.com/v1"
@@ -180,26 +181,23 @@ RALPH_MAX_CONTINUATIONS: int = 10
 # next ReAct loop iteration.
 RALPH_CONTINUATION_PROMPT: str = "continue"
 
-# Model used for Ralph's semantic evaluation. Same as MODEL by default;
-# separated in case you want to use a cheaper/faster model for
-# evaluation (the semantic check is a short, structured call — a
-# smaller model often works fine here).
-RALPH_EVAL_MODEL: str = MODEL
+# -- TypeSafe System One (Ralph judgment model) --
+# TypeSafe API key. Set via the TYPE_SAFE_API_KEY environment variable.
+TYPE_SAFE_API_KEY: str = os.environ.get("TYPE_SAFE_API_KEY", "")
 
-# Prompt for the semantic evaluator. Structured output (DONE / NOT_DONE
-# prefix) makes Ralph's parsing trivial.
-RALPH_EVAL_PROMPT: str = """You are evaluating whether an agent has completed a user's task.
-Original user goal:
-{goal}
-Current plan state (from plan.md):
-{plan}
-Recent conversation summary:
-{recent_summary}
-Has the goal been met? Answer with exactly one of:
-- "DONE: <one-sentence reason>" if the goal is fully satisfied
-- "NOT_DONE: <one-sentence reason>" if meaningful work remains
-Be strict — if the agent's work is partial, incomplete, unverified, or if
-there are open plan items that haven't been addressed, answer NOT_DONE."""
+# System One model alias used for Ralph's noul judgment. Discover names via
+# GET https://api.typesafe.ai/v1/models.
+TYPE_SAFE_MODEL: str = "jev-latest"
+
+TYPE_SAFE_BASE_URL: str = "https://api.typesafe.ai"
+
+# Ambiguous band for the noul probability (inclusive). Values in [lo, hi]
+# are logged to TYPE_SAFE_AMBIGUOUS_LOG_PATH and defaulted to NOT_DONE for
+# human evaluation.
+TYPE_SAFE_AMBIGUOUS_LO: float = 0.30
+TYPE_SAFE_AMBIGUOUS_HI: float = 0.70
+
+TYPE_SAFE_AMBIGUOUS_LOG_PATH: str = "./harness/ambiguous_ralph_decisions.log"
 
 # -- Subagent spawning --    
 # Step budget for subagents. Deliberately smaller than the parent's

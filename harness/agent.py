@@ -257,7 +257,7 @@ def _run_ralph(client, messages, compactor, goal, continuation_prompt):
         print(f"\nagent > {assistant_text}\n")
 
         # Evaluate whether the goal is met.
-        is_done, reason = is_goal_met(client, goal, messages)
+        is_done, reason = is_goal_met(goal, messages)
         if is_done:
             print(f"[Ralph] Goal met: {reason}")
             return
