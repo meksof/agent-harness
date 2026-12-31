@@ -13,4 +13,4 @@ from harness.tools import bash # noqa: F401
 
 from harness.rag import recall # noqa: F401
 
-from harness.planning import update_plan
+from harness.subagents import spawn_subagent

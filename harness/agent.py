@@ -1,9 +1,8 @@
-import os
 import json
 from pathlib import Path
-from openai import OpenAI
-from dotenv import load_dotenv
 
+from harness.client import create_client
+from harness.retry import api_call_with_retry
 from harness.tools import registry
 from harness.config import (                                              
     MODEL,
@@ -12,8 +11,7 @@ from harness.config import (
     COMPACTION_KEEP_RECENT,
     PLAN_REMINDER_INTERVAL,
     RALPH_MAX_CONTINUATIONS,
-    RALPH_CONTINUATION_PROMPT,
-    LLM_PROVIDER_URL
+    RALPH_CONTINUATION_PROMPT
 )
 from harness.memory import (
     load_agents_md,
@@ -21,11 +19,13 @@ from harness.memory import (
     validate_agents_md_structure,
 )
 from harness.context import Compactor
+from harness.progress import append_progress, format_status_for_injection, load_status
 
 from harness.planning import (
     load_plan_for_injection,
     has_open_items,
     build_reminder_message,
+    ensure_status_for_plan,
 )
 
 from harness.ralph import (                                               
@@ -37,14 +37,9 @@ from harness.ralph import (
     build_no_goal_refusal,
 )
 
-load_dotenv()
-api_key = os.getenv("NVIDIA_API_KEY")
 
 # One client, reused for every call
-client = OpenAI(
-    base_url = LLM_PROVIDER_URL,
-    api_key = api_key
-)
+client = create_client()
 
 # The synthetic system message injected when the step budget is exceeded.
 # It tells the model why it's being asked to stop and what shape its
@@ -95,7 +90,8 @@ def _consolidate_memory(messages: list, client) -> None:
 
         # Step 3: one model call, no tools. tool_choice="none" forces text
         # output — we want the file content, not tool invocations.
-        response = client.chat.completions.create(
+        response = api_call_with_retry(
+            client.chat.completions.create,
             model=MODEL,
             messages=consolidation_messages,
         )
@@ -164,14 +160,30 @@ def _build_initial_messages() -> list[dict]:
         {"role": "system", "content": agents_md},
     ]
 
-    # Session-start plan injection (from 8.2).
+    # Keep the plan as the immutable task contract. Mutable progress lives in
+    # status.json and is injected separately as the continuation source of truth.
     plan_content = load_plan_for_injection()
+    status_state = load_status()
     if plan_content is not None:
         messages.append({
             "role": "system",
             "content": f"## Current plan (from workspace/plan.md)\n\n{plan_content}",
         })
+        status_state = ensure_status_for_plan()
         print(f"[Loaded plan.md into context: {len(plan_content):,} chars]")
+
+    status_content = format_status_for_injection(status_state)
+    messages.append({
+        "role": "system",
+        "content": (
+            "## Current Ralph task progress (authoritative: workspace/.ralph/status.json)\n\n"
+            "Use this persisted state to resume work. Continue tasks marked `in_progress` first, "
+            "then `pending`; do not redo tasks marked `done`. For `blocked` tasks, investigate "
+            "or clearly report the blocker. Update task statuses and evidence as work progresses.\n\n"
+            f"```json\n{status_content}\n```"
+        ),
+    })
+    print(f"[Loaded status.json into context: {len(status_content):,} chars]")
 
     return messages
 
@@ -191,7 +203,8 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
     """
     step_count = 0
     while True:
-        response = client.chat.completions.create(
+        response = api_call_with_retry(
+            client.chat.completions.create,
             model=MODEL,
             messages=messages,
             tools=registry.get_schemas(),
@@ -208,7 +221,8 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         # Step budget hit: force a summary and return the summary message.
         if step_count >= STEP_BUDGET:
             messages.append({"role": "system", "content": BUDGET_HIT_MESSAGE})
-            summary_response = client.chat.completions.create(
+            summary_response = api_call_with_retry(
+                client.chat.completions.create,
                 model=MODEL,
                 messages=messages,
                 tools=registry.get_schemas(),
@@ -222,7 +236,9 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         messages.append(message)
         for call in message.tool_calls:
             arguments = json.loads(call.function.arguments)
+            append_progress("tool-call", name=call.function.name, arguments=arguments)
             result = registry.dispatch(call.function.name, arguments)
+            append_progress("tool-result", name=call.function.name, result=result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -261,7 +277,7 @@ def _run_ralph(client, messages, compactor, goal, continuation_prompt):
         print(f"\nagent > {assistant_text}\n")
 
         # Evaluate whether the goal is met.
-        is_done, reason = is_goal_met(client, goal, messages)
+        is_done, reason = is_goal_met(goal, messages)
         if is_done:
             print(f"[Ralph] Goal met: {reason}")
             return
@@ -308,6 +324,7 @@ def run():
         f"Using [{MODEL}] model."
         "Type /compact to force compaction. "
         "Type /ralph [instruction] to hand execution to the Ralph loop.\n"
+        "Type 'quit', 'exit', or 'q' to leave the session."
     )
 
     while True:
@@ -326,7 +343,7 @@ def run():
         user_input = input("you > ").strip()
 
         # 2. Allow the user to leave cleanly
-        if user_input in {"quit", "exit"}:
+        if user_input in {"quit", "exit", "q"}:
             _consolidate_memory(messages, client)
             print("Goodbye.")
             break
@@ -355,6 +372,8 @@ def run():
                 print(build_no_plan_refusal())
                 continue
 
+            ensure_status_for_plan()
+
             # Guard 2: refuse if no substantive input to serve as goal.
             if not ralph_should_fire(last_substantive_input):
                 print(build_no_goal_refusal())
@@ -370,9 +389,7 @@ def run():
 
             # Hand execution to Ralph. This runs the ReAct loop
             # repeatedly with forced continuations until the goal
-            # is met or the cap is hit. Uses last_substantive_input
-            # as the goal — the plan.md contents are read fresh
-            # inside is_goal_met each iteration.
+            # is met or the cap is hit
             _run_ralph(
                 client,
                 messages,
@@ -388,7 +405,7 @@ def run():
         messages.append({"role": "user", "content": user_input})
 
         # Fire the planning reminder if the interval has elapsed AND
-        # plan.md has open items.
+        # status.json has open items.
         turns_since_reminder += 1
         if turns_since_reminder >= PLAN_REMINDER_INTERVAL and has_open_items():
             messages.append({"role": "system", "content": build_reminder_message()})
