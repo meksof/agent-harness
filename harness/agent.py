@@ -19,11 +19,13 @@ from harness.memory import (
     validate_agents_md_structure,
 )
 from harness.context import Compactor
+from harness.progress import append_progress, format_status_for_injection, load_status
 
 from harness.planning import (
     load_plan_for_injection,
     has_open_items,
     build_reminder_message,
+    ensure_status_for_plan,
 )
 
 from harness.ralph import (                                               
@@ -158,14 +160,30 @@ def _build_initial_messages() -> list[dict]:
         {"role": "system", "content": agents_md},
     ]
 
-    # Session-start plan injection (from 8.2).
+    # Keep the plan as the immutable task contract. Mutable progress lives in
+    # status.json and is injected separately as the continuation source of truth.
     plan_content = load_plan_for_injection()
+    status_state = load_status()
     if plan_content is not None:
         messages.append({
             "role": "system",
             "content": f"## Current plan (from workspace/plan.md)\n\n{plan_content}",
         })
+        status_state = ensure_status_for_plan()
         print(f"[Loaded plan.md into context: {len(plan_content):,} chars]")
+
+    status_content = format_status_for_injection(status_state)
+    messages.append({
+        "role": "system",
+        "content": (
+            "## Current Ralph task progress (authoritative: workspace/.ralph/status.json)\n\n"
+            "Use this persisted state to resume work. Continue tasks marked `in_progress` first, "
+            "then `pending`; do not redo tasks marked `done`. For `blocked` tasks, investigate "
+            "or clearly report the blocker. Update task statuses and evidence as work progresses.\n\n"
+            f"```json\n{status_content}\n```"
+        ),
+    })
+    print(f"[Loaded status.json into context: {len(status_content):,} chars]")
 
     return messages
 
@@ -218,7 +236,9 @@ def _run_react_loop(client, messages: list, compactor: Compactor):
         messages.append(message)
         for call in message.tool_calls:
             arguments = json.loads(call.function.arguments)
+            append_progress("tool-call", name=call.function.name, arguments=arguments)
             result = registry.dispatch(call.function.name, arguments)
+            append_progress("tool-result", name=call.function.name, result=result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -352,6 +372,8 @@ def run():
                 print(build_no_plan_refusal())
                 continue
 
+            ensure_status_for_plan()
+
             # Guard 2: refuse if no substantive input to serve as goal.
             if not ralph_should_fire(last_substantive_input):
                 print(build_no_goal_refusal())
@@ -367,9 +389,7 @@ def run():
 
             # Hand execution to Ralph. This runs the ReAct loop
             # repeatedly with forced continuations until the goal
-            # is met or the cap is hit. Uses last_substantive_input
-            # as the goal — the plan.md contents are read fresh
-            # inside is_goal_met each iteration.
+            # is met or the cap is hit
             _run_ralph(
                 client,
                 messages,
@@ -385,7 +405,7 @@ def run():
         messages.append({"role": "user", "content": user_input})
 
         # Fire the planning reminder if the interval has elapsed AND
-        # plan.md has open items.
+        # status.json has open items.
         turns_since_reminder += 1
         if turns_since_reminder >= PLAN_REMINDER_INTERVAL and has_open_items():
             messages.append({"role": "system", "content": build_reminder_message()})

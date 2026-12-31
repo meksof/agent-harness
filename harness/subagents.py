@@ -120,7 +120,6 @@ def _run_subagent_react_loop(
             model=SUBAGENT_MODEL,
             messages=messages,
             tools=tool_schemas,
-            think=False
         )
         message = response.choices[0].message
 
@@ -147,7 +146,6 @@ def _run_subagent_react_loop(
                 messages=messages,
                 tools=tool_schemas,
                 tool_choice="none",
-                think=False
             )
             summary = summary_response.choices[0].message.content or ""
             # Append the summary so the log contains the complete trajectory.

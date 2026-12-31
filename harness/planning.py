@@ -9,8 +9,10 @@ The model owns two things:
 2. What tasks belong in the plan (decomposition is a model responsibility)
 """
 
+import re
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypedDict
 
 from harness.config import (
     PLAN_FILENAME,
@@ -18,19 +20,8 @@ from harness.config import (
     PLAN_INJECTION_MAX_CHARS,
     WORKSPACE,
 )
+from harness.progress import append_progress, initialize_status, load_status, reconcile_status
 from harness.tools.registry import tool
-
-# The three allowed status values. Kept as a set for O(1) validation
-# and as a canonical source of truth for the status vocabulary.
-VALID_STATUSES = {"todo", "done", "blocked"}
-
-# Mapping from status to the checkbox representation. Only "done"
-# gets the [x]; everything else is [ ] with the status noted inline.
-_CHECKBOX = {
-    "todo": "[ ]",
-    "done": "[x]",
-    "blocked": "[ ]",
-}
 
 
 def _plan_path() -> Path:
@@ -55,67 +46,107 @@ def _empty_plan(goal: str = "New task") -> str:
 
 
 def _parse_tasks(plan_text: str) -> list[dict]:
-    """Extract the task list from plan.md.
-    Returns a list of {text, status, notes} dicts, one per task line.
-    Handles the strict format the harness produces; malformed lines
-    are skipped (defensive — if the file was manually edited into an
-    invalid state, we don't crash).
-    """
+    """Parse task contracts without interpreting status from plan.md."""
     tasks = []
-    in_tasks_section = False
+    current = None
+    section = None
 
     for line in plan_text.splitlines():
         stripped = line.strip()
-
-        # Section boundaries.
-        if stripped.startswith("## Tasks"):
-            in_tasks_section = True
+        if stripped.startswith("### "):
+            heading = stripped[4:].strip()
+            match = re.match(r"^(T\d+)\.\s+(.+)$", heading)
+            if match:
+                task_id, text = match.groups()
+            else:
+                text = heading.split(".", 1)[1].strip() if "." in heading else heading
+                task_id = f"T{len(tasks) + 1:02d}"
+            current = {
+                "id": task_id,
+                "text": text,
+                "acceptance_criteria": [],
+                "manual_acceptance": [],
+                "verification_commands": [],
+            }
+            tasks.append(current)
+            section = None
             continue
-        if stripped.startswith("## ") and in_tasks_section:
-            in_tasks_section = False
+        if stripped.startswith("#### Acceptance Criteria"):
+            section = "acceptance"
             continue
-
-        if not in_tasks_section:
+        if stripped.startswith("#### Manual Acceptance"):
+            section = "manual"
             continue
-
-        # Task line — either "- [x] text" (done) or "- [ ] text" (open).
-        if stripped.startswith("- [x] "):
-            tasks.append({"text": stripped[6:], "status": "done", "notes": None})
-        elif stripped.startswith("- [ ] "):
-            # Check for a "(blocked)" marker inline. Simple heuristic:
-            # a bracketed status suffix marks non-done open items.
-            text = stripped[6:]
-            status = "blocked" if text.endswith(" (blocked)") else "todo"
-            if status == "blocked":
-                text = text[: -len(" (blocked)")]
-            tasks.append({"text": text, "status": status, "notes": None})
-        elif stripped.startswith("- Notes: ") and tasks:
-            # Notes attach to the most recent task.
-            tasks[-1]["notes"] = stripped[9:]
+        if stripped.startswith("#### Verification Commands"):
+            section = "verification"
+            continue
+        if stripped.startswith("#### "):
+            section = None
+            continue
+        if stripped.startswith("## "):
+            section = None
+            continue
+        if current and section and stripped.startswith("- "):
+            item = stripped[2:].strip()
+            if section == "acceptance":
+                current["acceptance_criteria"].append(item)
+            elif section == "manual":
+                current["manual_acceptance"].append(item)
+            elif section == "verification" and item.lower() != "none":
+                if item.startswith("[shell] "):
+                    item = item[len("[shell] "):].strip()
+                elif item.startswith("`") and item.endswith("`"):
+                    item = item[1:-1]
+                if item.startswith("[NOT EXECUTABLE] "):
+                    command, _, detail = item[len("[NOT EXECUTABLE] "):].partition(" <!-- ")
+                    if detail.endswith(" -->"):
+                        detail = detail[:-4]
+                    current["verification_commands"].append({
+                        "command": command.strip(),
+                        "not_executable": True,
+                        "reason": detail.strip(),
+                    })
+                elif not stripped[2:].strip().startswith(("[shell] ", "`")):
+                    current["verification_commands"].append({
+                        "command": item,
+                        "not_executable": True,
+                        "reason": "mark shell commands with [shell] or inline code; move prose to Manual Acceptance",
+                    })
+                else:
+                    current["verification_commands"].append(item)
 
     return tasks
 
 
-def _render_plan(goal: str, tasks: list[dict], log_entries: list[str]) -> str:
-    """Render the plan.md file from its components.
-    Produces the strict format the harness parses. Every write goes
-    through here — the format is guaranteed correct because the harness
-    controls the serialization.
-    """
-    lines = [f"# Plan: {goal}", "", "## Status: in progress", "", "## Tasks", ""]
-
-    for task in tasks:
-        marker = _CHECKBOX[task["status"]]
-        suffix = " (blocked)" if task["status"] == "blocked" else ""
-        lines.append(f"- {marker} {task['text']}{suffix}")
-        if task.get("notes"):
-            lines.append(f"  - Notes: {task['notes']}")
-
-    lines.extend(["", "## Log"])
-    for entry in log_entries:
-        lines.append(f"- {entry}")
-
-    return "\n".join(lines) + "\n"
+def _render_plan(goal: str, tasks: list[dict], log_entries: list[str] | None = None) -> str:
+    """Render plan.md as immutable goal/task contracts, never mutable status."""
+    lines = [f"# Plan: {goal}", "", "## Goal", "", goal, "", "## Tasks", ""]
+    for index, task in enumerate(tasks, start=1):
+        task_id = task.get("id") or f"T{index:02d}"
+        lines.append(f"### {task_id}. {task['text']}")
+        lines.extend(["", "#### Acceptance Criteria"])
+        for criterion in task["acceptance_criteria"]:
+            lines.append(f"- {criterion}")
+        manual_acceptance = task.get("manual_acceptance", [])
+        if manual_acceptance:
+            lines.extend(["", "#### Manual Acceptance"])
+            for criterion in manual_acceptance:
+                lines.append(f"- {criterion}")
+        lines.extend(["", "#### Verification Commands"])
+        commands = task["verification_commands"]
+        if commands:
+            for command in commands:
+                if isinstance(command, dict) and command.get("not_executable"):
+                    detail = " ".join(str(command.get("reason", "")).split())
+                    lines.append(
+                        f"- [NOT EXECUTABLE] {command['command']} <!-- {detail} -->"
+                    )
+                else:
+                    lines.append(f"- [shell] {command}")
+        else:
+            lines.append("- none")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _extract_goal(plan_text: str) -> str:
@@ -140,24 +171,27 @@ def _extract_log(plan_text: str) -> list[str]:
 
 
 def has_open_items() -> bool:
-    """True if plan.md exists and has at least one non-done task."""
-    path = _plan_path()
-    if not path.exists():
-        return False
-    tasks = _parse_tasks(path.read_text())
-    return any(t["status"] != "done" for t in tasks)
+    """True if separate status state has at least one non-done task."""
+    state = ensure_status_for_plan()
+    if state.get("status_file_error") or state.get("reconciliation_warnings"):
+        return True
+    tasks = state.get("tasks", {})
+    return any(item.get("status") != "done" for item in tasks.values())
 
 
-def load_plan_for_injection() -> str | None:
-    """Return the plan.md content for session-start injection, or None if no plan.
-    Caps at PLAN_INJECTION_MAX_CHARS with a truncation marker if the file is
-    pathologically large. Real plans are small; this is a guard, not a common path.
-    """
+def load_plan() -> str | None:
+    """Return the complete plan contract for parsing and reconciliation."""
     path = _plan_path()
     if not path.exists():
         return None
+    return path.read_text(encoding="utf-8")
 
-    content = path.read_text()
+
+def load_plan_for_injection() -> str | None:
+    """Return a context-sized plan excerpt for model injection."""
+    content = load_plan()
+    if content is None:
+        return None
     if len(content) > PLAN_INJECTION_MAX_CHARS:
         truncated = content[:PLAN_INJECTION_MAX_CHARS]
         return truncated + f"\n\n[Truncated at {PLAN_INJECTION_MAX_CHARS} chars]"
@@ -167,73 +201,140 @@ def load_plan_for_injection() -> str | None:
 def build_reminder_message() -> str:
     """The system message the harness injects when the reminder fires."""
     return (
-        "[Planning reminder] You have open items in plan.md. "
-        "If you've made progress on any of them, call `update_plan` now "
-        "before continuing."
+        "[Planning reminder] You have open tasks in the Ralph status state. "
+        "Use update_task_status(task_id, status, blocker?, evidence?) with a stable task ID when work progresses. "
+        "Use update_plan only to change acceptance criteria, manual acceptance, or verification commands."
     )
 
 
 @tool
-def update_plan(task: str, status: str, notes: str | None = None) -> str:
-    """Update the plan.md file for the current session.
-    Creates plan.md if it doesn't exist. Adds the task if it isn't already
-    in the plan. Updates status if it is. Optionally attaches notes.
-    Use this for EVERY state change on plan.md — creating a new task,
-    marking one done, marking one blocked. Do NOT use write() on plan.md
-    directly; that call will be refused.
-    Args:
-        task: The task text. If a matching task already exists in the plan,
-            its status is updated. If not, the task is added with the given
-            status.
-        status: One of "todo", "done", or "blocked".
-        notes: Optional notes to attach to the task. Overwrites any previous
-            notes on the same task.
-    Returns:
-        A short confirmation string.
-    """
-    # Step 1: validate the status. Return a clear error the model can recover from.
-    if status not in VALID_STATUSES:
-        return (
-            f"error: invalid status {status!r}. "
-            f"Valid statuses: {sorted(VALID_STATUSES)}"
-        )
+def update_task_status(task_id: str, status: str, blocker: str | None = None, evidence: str | None = None) -> str:
+    """Update one task by stable ID in .ralph/status.json; never write the state file directly."""
+    from harness.progress import set_task_status
+    return set_task_status(task_id, status, blocker=blocker, evidence=evidence)
+
+
+@tool
+def update_plan(
+    task: str,
+    acceptance_criteria: list[str] | None = None,
+    verification_commands: list[str] | None = None,
+    manual_acceptance: list[str] | None = None,
+) -> str:
+    """Update immutable acceptance or verification contract for one task."""
+    path = _plan_path()
+    if not path.exists():
+        return "error: plan.md does not exist; call create_plan first"
+
+    existing_text = path.read_text()
+    goal = _extract_goal(existing_text)
+    tasks = _parse_tasks(existing_text)
+    matching = next((item for item in tasks if item["text"] == task or item["id"] == task), None)
+    if matching is None:
+        return f"error: unknown task {task!r}"
+    if acceptance_criteria is not None:
+        matching["acceptance_criteria"] = [item.strip() for item in acceptance_criteria if item.strip()]
+    if manual_acceptance is not None:
+        matching["manual_acceptance"] = [item.strip() for item in manual_acceptance if item.strip()]
+    if verification_commands is not None:
+        matching["verification_commands"] = [item.strip() for item in verification_commands if item.strip() and item.lower() != "none"]
+
+    path.write_text(_render_plan(goal, tasks))
+    return f"[update_plan] updated contract for {task!r}"
+
+
+def mark_verification_command_unexecutable(task: str, command: str, reason: str) -> bool:
+    """Persist a failed verification command in plan.md so it is not rerun blindly."""
+    path = _plan_path()
+    if not path.exists():
+        return False
+
+    plan_text = path.read_text()
+    goal = _extract_goal(plan_text)
+    tasks = _parse_tasks(plan_text)
+    matching = next(
+        (item for item in tasks if item["text"] == task or item["id"] == task),
+        None,
+    )
+    if matching is None:
+        return False
+
+    commands = matching["verification_commands"]
+    for index, planned_command in enumerate(commands):
+        if isinstance(planned_command, dict):
+            continue
+        if planned_command == command:
+            detail = " ".join(str(reason).split())[:240] or "verification failed"
+            commands[index] = {
+                "command": command,
+                "not_executable": True,
+                "reason": detail,
+            }
+            path.write_text(_render_plan(goal, tasks), encoding="utf-8")
+            append_progress(
+                "verification-command-marked-not-executable",
+                task=matching["id"],
+                command=command,
+                reason=detail,
+            )
+            return True
+    return False
+
+
+class PlanTask(TypedDict):
+    text: str
+    acceptance_criteria: list[str]
+    manual_acceptance: list[str]
+    verification_commands: list[str]
+
+
+@tool
+def create_plan(goal: str, tasks: list[PlanTask]) -> str:
+    """Create plan.md with immutable task contracts and initialize separate task status."""
+    goal = goal.strip()
+    normalized = []
+    for item in tasks:
+        text = item.get("text", "").strip()
+        criteria = [criterion.strip() for criterion in item.get("acceptance_criteria", []) if criterion.strip()] if item else []
+        commands = [command.strip() for command in item.get("verification_commands", []) if command.strip() and command.lower() != "none"] if item else []
+        if not text:
+            return "error: every task must have non-empty text"
+        if not criteria:
+            return f"error: task {text!r} must have acceptance_criteria"
+        manual_criteria = [
+            criterion.strip()
+            for criterion in item.get("manual_acceptance", [])
+            if criterion.strip()
+        ]
+        normalized.append({
+            "id": f"T{len(normalized) + 1:02d}",
+            "text": text,
+            "acceptance_criteria": criteria,
+            "manual_acceptance": manual_criteria,
+            "verification_commands": commands,
+        })
+
+    if not goal:
+        return "error: goal must not be empty"
+    if not normalized:
+        return "error: tasks must contain at least one task"
 
     path = _plan_path()
-
-    # Step 2: load the existing plan or bootstrap a new one.
     if path.exists():
-        existing_text = path.read_text()
-        goal = _extract_goal(existing_text)
-        tasks = _parse_tasks(existing_text)
-        log_entries = _extract_log(existing_text)
-    else:
-        # First call — bootstrap the plan. The task text becomes the initial goal
-        # if no better goal is available. This is a compromise: we don't force
-        # the model to call a separate create_plan first, but we get a sensible
-        # default when it doesn't.
-        goal = task
-        tasks = []
-        log_entries = [f"{_now_iso()} — Plan created"]
+        return "error: plan.md already exists; use update_plan to change task contracts"
 
-    # Step 3: find or add the task. Case-sensitive exact match — same task
-    # text with different capitalization is treated as different tasks
-    # (avoids fuzzy-match surprise).
-    matching = next((t for t in tasks if t["text"] == task), None)
+    path.write_text(_render_plan(goal, normalized))
+    initialize_status(goal, normalized)
+    return f"[create_plan] created immutable plan with {len(normalized)} task(s)"
 
-    if matching is not None:
-        prev_status = matching["status"]
-        matching["status"] = status
-        if notes is not None:
-            matching["notes"] = notes
-        log_entries.insert(0, f"{_now_iso()} — Task {task!r} moved {prev_status} → {status}")
-        action = f"updated task {task!r} to {status}"
-    else:
-        tasks.append({"text": task, "status": status, "notes": notes})
-        log_entries.insert(0, f"{_now_iso()} — Task {task!r} added as {status}")
-        action = f"added task {task!r} as {status}"
 
-    # Step 4: render and write. The render is deterministic — every plan
-    # written by update_plan is in the harness's canonical format.
-    path.write_text(_render_plan(goal, tasks, log_entries))
-
-    return f"[update_plan] {action}"
+def ensure_status_for_plan() -> dict:
+    """Create or reconcile status.json from the current plan.md contract."""
+    plan = load_plan()
+    if plan is None:
+        return load_status()
+    goal = _extract_goal(plan)
+    tasks = _parse_tasks(plan)
+    if not tasks:
+        return load_status()
+    return reconcile_status(goal, tasks, source="lifecycle_sync")

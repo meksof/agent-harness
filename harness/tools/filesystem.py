@@ -26,6 +26,32 @@ def _resolve_path(path: str) -> Path:
     return target
 
 
+def _managed_file_restriction(target: Path, operation: str) -> str | None:
+    """Describe why a harness-owned file cannot be changed by this operation."""
+    restrictions = (
+        (
+            (WORKSPACE / "AGENTS.md").resolve(),
+            "AGENTS.md is managed memory. Use remember(category, entry) to update it.",
+        ),
+        (
+            (WORKSPACE / PLAN_FILENAME).resolve(),
+            f"{PLAN_FILENAME} is managed plan data. Use update_plan(task, ...) to change its contract.",
+        ),
+        (
+            (WORKSPACE / ".ralph" / "status.json").resolve(),
+            ".ralph/status.json is managed task state. Use update_task_status(task_id, ...) to update one task.",
+        ),
+        (
+            (WORKSPACE / ".ralph" / "status.json.lock").resolve(),
+            ".ralph/status.json.lock is an internal harness lock file.",
+        ),
+    )
+    for managed_path, reason in restrictions:
+        if target == managed_path:
+            return f"[filesystem] Cannot {operation} {managed_path.name}: {reason}"
+    return None
+
+
 @tool
 def read(path: str) -> str:
     """Read the contents of a file from the workspace, by path."""
@@ -38,26 +64,13 @@ def write(path: str, content: str) -> str:
     """Write content to a file in the workspace.
     Overwrites the file if it exists; creates it (and any parent
     directories) if it doesn't. Path is relative to the workspace root.
-    Cannot be used to write AGENTS.md — that file is memory-managed
-    via the `remember` tool. Use `remember(category, entry)` instead.
-    Cannot be used to write plan.md — that file is plan-managed via
-    the `update_plan` tool. Use `update_plan(task, status)` instead.
+    Harness-owned files are restricted to their respective management tools.
     """
-    # Step 1a: refuse AGENTS.md — memory writes must go through remember().
-    if path == "AGENTS.md" or path.endswith("/AGENTS.md"):
-        return (
-            "[write] AGENTS.md is memory-managed. Use the `remember` tool "
-            "with a category and entry instead of write()."
-        )
-    # Step 1b: refuse plan.md — plan writes must go through update_plan(). 
-    if path == PLAN_FILENAME or path.endswith(f"/{PLAN_FILENAME}"):
-        return (
-            f"[write] {PLAN_FILENAME} is plan-managed. Use the `update_plan` "
-            f"tool with task and status arguments instead of write()."
-        )
-    
-    # Step 2: (existing logic unchanged)
     resolved = _resolve_path(path)
+    restriction = _managed_file_restriction(resolved, "write to")
+    if restriction:
+        return restriction
+
     resolved.parent.mkdir(parents=True, exist_ok=True)
     resolved.write_text(content)
     return f"wrote {path}"
@@ -95,9 +108,13 @@ def mkdir(path: str) -> str:
 
 @tool
 def delete(path: str) -> str:
-    """Delete a file from the workspace. Will not delete directories."""
+    """Delete an ordinary workspace file, but not harness-managed files."""
     # Step 1: resolve the path safely.
     target = _resolve_path(path)
+
+    restriction = _managed_file_restriction(target, "delete")
+    if restriction:
+        return restriction
 
     # Step 2: refuse directories — recursive delete is too high blast-radius
     # for Chapter 3 (workspace is on the host). The constraint loosens in Chapter 5.

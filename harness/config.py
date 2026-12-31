@@ -38,7 +38,7 @@ WORKSPACE.mkdir(exist_ok=True)
 # Maximum number of tool-call rounds per user turn. When hit, the harness
 # forces the model to summarize what it did and hand control back to the
 # user. See Lesson 4.4 for the loop's design and behavior.
-STEP_BUDGET: int = 25
+STEP_BUDGET: int = 45
 
 # -- Web search -- 
 # Default number of search results to return per query. The model can
@@ -205,7 +205,7 @@ TYPE_SAFE_AMBIGUOUS_LOG_PATH: str = "./harness/ambiguous_ralph_decisions.log"
 # many rounds. If a subagent hits this cap, its task was likely too
 # large and should have been broken into smaller subtasks by the
 # parent's decomposition.
-SUBAGENT_STEP_BUDGET: int = 15
+SUBAGENT_STEP_BUDGET: int = 25
 
 # Default set of tool names exposed to subagents. Excludes:
 #   - spawn_subagent (no recursive spawning)
